@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Infinite Shark Stairs - Pro Edition</title>
+    <style>
+        body { margin: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; height: 100vh; background: #002855; font-family: 'Malgun Gothic', sans-serif; overflow: hidden; color: white; touch-action: none; }
+        #gameContainer { position: relative; width: 400px; height: 600px; max-width: 100%; max-height: 100%; }
+        canvas { border: 8px solid #001219; background: #caf0f8; box-shadow: 0 0 50px rgba(0,0,0,0.7); border-radius: 10px; width: 100%; height: 100%; display: block; }
+        
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; background: #002855; z-index: 100; border-radius: 10px; transition: opacity 0.5s; }
+        .loading-bar-container { width: 200px; height: 10px; background: rgba(255,255,255,0.2); border-radius: 5px; margin-top: 20px; overflow: hidden; }
+        .loading-bar { width: 0%; height: 100%; background: #00b4d8; transition: width 0.1s linear; }
+        
+        #resultOverlay { display: none; background: rgba(0, 0, 0, 0.85); z-index: 150; }
+        .result-score { font-size: 60px; color: #ffb703; margin-bottom: 20px; font-weight: bold; }
+        
+        .btn-group { display: flex; gap: 10px; margin-top: 20px; }
+        button { padding: 12px 25px; border: none; border-radius: 25px; font-weight: bold; cursor: pointer; transition: transform 0.2s; font-family: 'Malgun Gothic'; font-size: 16px; }
+        .btn-restart { background: #00b4d8; color: white; }
+        .btn-leaderboard { background: #ffb703; color: #002855; }
+        .btn-close { background: #ef476f; color: white; margin-top: 15px; width: 100%; }
+
+        #leaderboardModal { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #001219; border: 2px solid #ffb703; padding: 20px; border-radius: 15px; z-index: 200; width: 280px; text-align: center; }
+        
+        .ui { position: absolute; top: 30px; text-align: center; width: 100%; pointer-events: none; z-index: 5; }
+        .score-text { font-size: 50px; font-weight: bold; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); }
+        
+        /* 모바일 터치 영역 */
+        .mobile-controller { position: absolute; bottom: 0; left: 0; width: 100%; height: 35%; display: flex; z-index: 50; }
+        .tap-zone { flex: 1; display: flex; justify-content: center; align-items: flex-end; padding-bottom: 30px; background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.05); user-select: none; -webkit-tap-highlight-color: transparent; }
+        .tap-zone span { background: rgba(0, 0, 0, 0.4); padding: 8px 16px; border-radius: 15px; font-size: 13px; color: rgba(255, 255, 255, 0.6); pointer-events: none; }
+        .tap-zone:active { background: rgba(255, 255, 255, 0.1); }
+
+        @media (max-width: 420px) { #gameContainer { width: 95vw; height: 142.5vw; } .score-text { font-size: 40px; } }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <div id="loadingOverlay" class="overlay">
+            <div id="loadingText">바다 속 계단 생성 중...</div>
+            <div class="loading-bar-container"><div class="loading-bar" id="lb"></div></div>
+            <div id="creatorText" style="display:none; font-size: 30px; letter-spacing: 5px; font-weight: bold;">제작자 서원</div>
+        </div>
+
+        <div id="resultOverlay" class="overlay">
+            <h2 style="margin:0; color: #ef476f; letter-spacing: 2px;">GAME OVER</h2>
+            <div class="result-score" id="finalScore">0</div>
+            <div class="btn-group">
+                <button class="btn-restart" onclick="resetGame()">다시 시작</button>
+                <button class="btn-leaderboard" onclick="toggleLeaderboard(true)">순위표</button>
+            </div>
+        </div>
+
+        <div id="leaderboardModal">
+            <h3 style="color:#ffb703; margin-top:0;">TOP 5 리더보드</h3>
+            <div id="rankList" style="text-align: left; margin-bottom: 15px;"></div>
+            <button class="btn-close" onclick="toggleLeaderboard(false)">닫기</button>
+        </div>
+
+        <div class="ui">
+            <div class="score-text" id="score">0</div>
+            <div id="combo" style="color: #ffb703; font-weight: bold; font-size: 22px;"></div>
+        </div>
+
+        <div class="mobile-controller" id="mobileController">
+            <div id="leftTap" class="tap-zone"><span>방향전환 (Z)</span></div>
+            <div id="rightTap" class="tap-zone"><span>전진 (X)</span></div>
+        </div>
+
+        <canvas id="gameCanvas" width="400" height="600"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const comboElement = document.getElementById('combo');
+        const resultOverlay = document.getElementById('resultOverlay');
+        const finalScoreText = document.getElementById('finalScore');
+        const leaderboardModal = document.getElementById('leaderboardModal');
+
+        let gameState = "LOADING";
+        let score = 0, combo = 0, timeLeft = 100, isStarted = false;
+        let stairs = [], player = { dir: 1 }, cameraX = 200, cameraY = 450;
+        const stepW = 75, stepH = 38;
+        let animationFrameId;
+        let userName = "익명";
+
+        window.onload = () => {
+            // 이전 기록 삭제
+            localStorage.removeItem('sharkRanks');
+            
+            let progress = 0;
+            const lb = document.getElementById('lb');
+            const loadingInterval = setInterval(() => {
+                progress += 2;
+                lb.style.width = progress + "%";
+                if (progress >= 100) {
+                    clearInterval(loadingInterval);
+                    document.getElementById('loadingText').style.display = "none";
+                    document.querySelector('.loading-bar-container').style.display = "none";
+                    document.getElementById('creatorText').style.display = "block";
+                    
+                    setTimeout(() => {
+                        // 이름 입력 받기
+                        const input = prompt("이름을 입력하세요", "서원");
+                        if(input) userName = input;
+                        
+                        document.getElementById('loadingOverlay').style.opacity = "0";
+                        setTimeout(() => {
+                            document.getElementById('loadingOverlay').style.display = "none";
+                            gameState = "PLAYING";
+                            initGame();
+                        }, 500);
+                    }, 1500);
+                }
+            }, 30);
+        };
+
+        function initGame() {
+            score = 0; combo = 0; timeLeft = 100; isStarted = false;
+            stairs = [{ x: 200, y: 500 }];
+            player.dir = 1; cameraX = 200; cameraY = 450;
+            for(let i=0; i<25; i++) addStair();
+            resultOverlay.style.display = "none";
+            updateUI();
+            if(!animationFrameId) draw();
+        }
+
+        function resetGame() { initGame(); gameState = "PLAYING"; }
+
+        function addStair() {
+            const lastStair = stairs[stairs.length - 1];
+            const nextDir = Math.random() > 0.5 ? 1 : -1;
+            stairs.push({ x: lastStair.x + (nextDir * stepW), y: lastStair.y - stepH });
+        }
+
+        function moveUp() {
+            if (gameState !== "PLAYING") return;
+            if (!isStarted) isStarted = true;
+            const nextStair = stairs[1];
+            const targetX = stairs[0].x + (player.dir * stepW);
+            if (Math.abs(targetX - nextStair.x) < 5) {
+                score++; combo++;
+                timeLeft = Math.min(100, timeLeft + 4 + Math.min(4, combo * 0.2));
+                stairs.shift(); addStair(); updateUI();
+            } else { gameOver(); }
+        }
+
+        function gameOver() {
+            gameState = "GAMEOVER";
+            isStarted = false;
+            let ranks = JSON.parse(localStorage.getItem('sharkRanks')) || [];
+            ranks.push({ name: userName, score: score });
+            ranks.sort((a, b) => b.score - a.score);
+            localStorage.setItem('sharkRanks', JSON.stringify(ranks.slice(0, 5)));
+            finalScoreText.innerText = score;
+            resultOverlay.style.display = "flex";
+        }
+
+        function updateUI() {
+            scoreElement.innerText = score;
+            comboElement.innerText = combo > 1 ? combo + " COMBO!" : "";
+        }
+
+        function toggleLeaderboard(show) {
+            if(show) {
+                const ranks = JSON.parse(localStorage.getItem('sharkRanks')) || [];
+                document.getElementById('rankList').innerHTML = ranks.length > 0 
+                    ? ranks.map((r, i) => `<div style="margin-bottom:5px;">${i+1}위: ${r.name} <b style="float:right; color:#ffb703;">${r.score}점</b></div>`).join('')
+                    : "기록이 없습니다.";
+                leaderboardModal.style.display = "block";
+            } else { leaderboardModal.style.display = "none"; }
+        }
+
+        window.addEventListener('keydown', (e) => {
+            const key = e.key.toLowerCase();
+            if (key === 'z' || key === 'ㅋ') { player.dir *= -1; moveUp(); }
+            else if (key === 'x' || key === 'ㅌ') { moveUp(); }
+        });
+
+        document.getElementById('leftTap').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            player.dir *= -1; moveUp();
+        });
+        document.getElementById('rightTap').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            moveUp();
+        });
+
+        function draw() {
+            if (gameState === "PLAYING" || gameState === "GAMEOVER") {
+                if (isStarted && gameState === "PLAYING") {
+                    timeLeft -= (0.25 + (score * 0.001));
+                    if (timeLeft <= 0) gameOver();
+                }
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                cameraX += (stairs[0].x - cameraX) * 0.2;
+                cameraY += (stairs[0].y - cameraY) * 0.2;
+                stairs.forEach((stair, index) => {
+                    const drawX = stair.x - cameraX + 165;
+                    const drawY = stair.y - cameraY + 450;
+                    ctx.fillStyle = index === 0 ? "#00b4d8" : "#90e0ef";
+                    ctx.beginPath();
+                    if(ctx.roundRect) ctx.roundRect(drawX, drawY, stepW, stepH, 5);
+                    else ctx.fillRect(drawX, drawY, stepW, stepH);
+                    ctx.fill();
+                });
+                const pX = 165 + (stepW/2), pY = 450;
+                ctx.fillStyle = "#adb5bd";
+                ctx.beginPath();
+                ctx.ellipse(pX, pY - 18, 28, 16, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = "black";
+                ctx.beginPath();
+                ctx.arc(pX + (18 * player.dir), pY - 20, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = "rgba(0,0,0,0.2)";
+                ctx.fillRect(100, 100, 200, 10);
+                ctx.fillStyle = timeLeft > 30 ? "#06d6a0" : "#ef476f";
+                ctx.fillRect(100, 100, Math.max(0, (timeLeft/100) * 200), 10);
+            }
+            animationFrameId = requestAnimationFrame(draw);
+        }
+    </script>
+</body>
+</html>
